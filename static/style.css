@@ -503,3 +503,80 @@ footer {
 }
 .project-link::after { content: " ↗"; color: var(--accent); }
 .project-link:hover { background-size: 100% 2px; }
+/* ---------- Cover extras ---------- */
+.stats {
+  margin-top: 28px;
+  font-size: 0.78rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@media (min-width: 821px) {
+  .hero { min-height: 66vh; align-items: center; }
+}
+
+.latest { padding: 0 0 clamp(32px, 6vw, 56px); }
+
+.latest-list {
+  list-style: none;
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+.latest-list li { display: flex; }
+
+.latest-card {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 160px;
+  padding: 22px;
+  overflow: hidden;
+  color: var(--ink);
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 20px;
+  box-shadow: 0 8px 30px rgba(124, 58, 237, 0.08);
+  transition: transform 0.3s, box-shadow 0.3s;
+}
+.latest-card:hover { transform: translateY(-4px); box-shadow: 0 16px 40px rgba(124, 58, 237, 0.16); }
+
+.latest-label { font-size: 0.7rem; letter-spacing: 0.24em; text-transform: uppercase; color: var(--accent); }
+.latest-card strong { font-family: var(--serif); font-weight: 500; font-size: 1.5rem; line-height: 1.15; overflow-wrap: anywhere; }
+.latest-text {
+  color: var(--muted);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.latest-card.has-photo { padding: 0; }
+.latest-card.has-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.5s;
+}
+.latest-card.has-photo:hover img { transform: scale(1.06); }
+.latest-card.has-photo .latest-label {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  margin: 14px;
+  padding: 4px 12px;
+  color: #fff;
+  background: rgba(42, 31, 51, 0.7);
+  border-radius: 999px;
+}
