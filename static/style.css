@@ -433,3 +433,25 @@ footer {
 .share { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
 .share .form-actions { margin-top: 12px; }
 .share a, footer a { color: var(--accent); }
+/* ---------- Private / Public switch ---------- */
+.seg {
+  display: inline-flex;
+  padding: 4px;
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.seg button {
+  padding: 8px 20px;
+  font: 500 0.75rem var(--sans);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.25s, color 0.25s;
+}
+.seg button:hover { background: var(--soft); }
+.seg button[aria-pressed="true"] { color: var(--paper); background: var(--ink); }
