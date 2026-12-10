@@ -1,4 +1,4 @@
-/* Photo dump: photos are uploaded to the server.
+/* Photo dump: photos are uploaded to the server, and your favorites can be pinned.
    Loads after script.js and reuses its helpers ($, el, api, loadData, saveData, removeBlock). */
 
 const photoGrid = $("photo-grid");
@@ -6,6 +6,13 @@ const photosError = $("photos-error");
 const lightbox = $("lightbox");
 
 let photos = [];
+
+// Pinned photos first, then newest first
+function sortedPhotos() {
+  return [...photos].sort(
+    (a, b) => ((b.pinned || 0) - (a.pinned || 0)) || (b.id - a.id)
+  );
+}
 
 // Shrink a picture and turn it into a JPEG before uploading
 function shrinkImage(file, maxSize = 1600) {
@@ -45,10 +52,25 @@ async function uploadPhoto(blob) {
   return data;
 }
 
+async function togglePin(photo) {
+  const wantPinned = !photo.pinned;
+  try {
+    await api(`/api/blocks/${photo.id}/pin`, {
+      method: "PUT",
+      body: JSON.stringify({ pinned: wantPinned }),
+    });
+    photo.pinned = wantPinned ? 1 : 0;
+    photosError.textContent = "";
+    renderPhotos();
+  } catch (err) {
+    photosError.textContent = err.message;
+  }
+}
+
 function renderPhotos() {
   photoGrid.innerHTML = "";
 
-  photos.forEach((photo, index) => {
+  sortedPhotos().forEach((photo, index) => {
     const li = el("li", "shot");
     const src = `/photos/${photo.id}`;
 
@@ -62,8 +84,15 @@ function renderPhotos() {
     open.appendChild(img);
     open.addEventListener("click", () => {
       $("lightbox-img").src = src;
-      lightbox.showModal(); // Esc closes it automatically
+      if (!lightbox.open) lightbox.showModal(); // Esc closes it automatically
     });
+
+    const pin = el("button", "pin", photo.pinned ? "★" : "☆");
+    pin.type = "button";
+    pin.setAttribute("aria-pressed", String(Boolean(photo.pinned)));
+    pin.setAttribute("aria-label", photo.pinned ? "Unpin photo" : "Pin photo to the top");
+    pin.title = photo.pinned ? "Unpin" : "Pin to the top";
+    pin.addEventListener("click", () => togglePin(photo));
 
     const rm = el("button", "rm", "Remove");
     rm.type = "button";
@@ -76,7 +105,7 @@ function renderPhotos() {
       }
     });
 
-    li.append(open, rm);
+    li.append(open, pin, rm);
     photoGrid.appendChild(li);
   });
 }
