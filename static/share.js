@@ -1,4 +1,4 @@
-/* Page visibility: a simple Private / Public switch under About.
+/* Page settings under About: Private / Public, and Messages On / Off.
    Loads after script.js and reuses its helpers ($, el, api). */
 
 (async function () {
@@ -6,44 +6,59 @@
   if (!anchor) return;
 
   const panel = el("div", "share");
-  const group = el("div", "seg");
-  group.setAttribute("role", "group");
-  group.setAttribute("aria-label", "Page visibility");
-
-  const priv = el("button", "", "Private");
-  const pub = el("button", "", "Public");
-  priv.type = "button";
-  pub.type = "button";
-  group.append(priv, pub);
-
   const msg = el("p", "field-note");
-  panel.append(group, msg);
-  anchor.after(panel);
 
-  function render(isPublic) {
-    priv.setAttribute("aria-pressed", String(!isPublic));
-    pub.setAttribute("aria-pressed", String(isPublic));
+  // Builds one labelled two-button switch
+  function makeSwitch(name, offLabel, onLabel) {
+    const row = el("div", "switch-row");
+    row.appendChild(el("span", "switch-label", name));
+
+    const group = el("div", "seg");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", name);
+
+    const off = el("button", "", offLabel);
+    const on = el("button", "", onLabel);
+    off.type = "button";
+    on.type = "button";
+    group.append(off, on);
+    row.appendChild(group);
+
+    return { row, off, on };
   }
 
-  async function setVisibility(isPublic) {
+  const visibility = makeSwitch("Page", "Private", "Public");
+  const messages = makeSwitch("Messages", "Off", "On");
+  panel.append(visibility.row, messages.row, msg);
+  anchor.after(panel);
+
+  function render(profile) {
+    visibility.off.setAttribute("aria-pressed", String(!profile.is_public));
+    visibility.on.setAttribute("aria-pressed", String(profile.is_public));
+    messages.off.setAttribute("aria-pressed", String(!profile.accept_messages));
+    messages.on.setAttribute("aria-pressed", String(profile.accept_messages));
+  }
+
+  async function update(change) {
     try {
       const data = await api("/api/profile", {
         method: "PUT",
-        body: JSON.stringify({ is_public: isPublic }),
+        body: JSON.stringify(change),
       });
-      render(data.is_public);
+      render(data);
       msg.textContent = "";
     } catch (err) {
       msg.textContent = err.message;
     }
   }
 
-  priv.addEventListener("click", () => setVisibility(false));
-  pub.addEventListener("click", () => setVisibility(true));
+  visibility.off.addEventListener("click", () => update({ is_public: false }));
+  visibility.on.addEventListener("click", () => update({ is_public: true }));
+  messages.off.addEventListener("click", () => update({ accept_messages: false }));
+  messages.on.addEventListener("click", () => update({ accept_messages: true }));
 
   try {
-    const data = await api("/api/profile");
-    render(data.is_public);
+    render(await api("/api/profile"));
   } catch (err) {
     console.error(err);
   }
