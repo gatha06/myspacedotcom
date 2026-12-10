@@ -24,6 +24,9 @@ MAX_GUESTBOOK_LEN = 300
 GUESTBOOK_PER_HOUR = 5
 MAX_PROJECT_DESC = 400
 MAX_PROJECT_TAGS = 6
+MAX_MESSAGE_LEN = 1000
+MESSAGES_PER_HOUR = 5
+MAX_INBOX = 500
 
 
 # ---------- Secret key (signs the login cookie) ----------
@@ -101,7 +104,8 @@ def init_db():
             tagline TEXT NOT NULL DEFAULT '',
             bio TEXT NOT NULL DEFAULT '',
             avatar TEXT NOT NULL DEFAULT '',
-            is_public INTEGER NOT NULL DEFAULT 0
+            is_public INTEGER NOT NULL DEFAULT 0,
+            accept_messages INTEGER NOT NULL DEFAULT 1
         )
         """
     )
@@ -112,6 +116,18 @@ def init_db():
             space_id INTEGER NOT NULL,
             author_id INTEGER NOT NULL,
             message TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            recipient_id INTEGER NOT NULL,
+            sender_id INTEGER NOT NULL,
+            body TEXT NOT NULL,
+            is_read INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """
@@ -129,6 +145,8 @@ def init_db():
     profile_cols = [row[1] for row in conn.execute("PRAGMA table_info(profiles)")]
     if "is_public" not in profile_cols:
         conn.execute("ALTER TABLE profiles ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
+    if "accept_messages" not in profile_cols:
+        conn.execute("ALTER TABLE profiles ADD COLUMN accept_messages INTEGER NOT NULL DEFAULT 1")
 
     # Blocks made before accounts existed go to the first account
     conn.execute(
@@ -237,7 +255,7 @@ def me():
     return jsonify(user={"username": user["username"]})
 
 
-# ---------- Profile API (About me, and the public/private switch) ----------
+# ---------- Profile API (About me, public/private, messages on/off) ----------
 def valid_avatar(value):
     """Accept only a small JPEG sent as a data URL."""
     if not value.startswith(AVATAR_PREFIX):
@@ -251,13 +269,18 @@ def valid_avatar(value):
 
 def profile_for(user):
     row = get_db().execute(
-        "SELECT display_name, tagline, bio, avatar, is_public FROM profiles WHERE user_id = ?",
+        "SELECT display_name, tagline, bio, avatar, is_public, accept_messages "
+        "FROM profiles WHERE user_id = ?",
         (user["id"],),
     ).fetchone()
-    data = {"display_name": "", "tagline": "", "bio": "", "avatar": "", "is_public": 0}
+    data = {
+        "display_name": "", "tagline": "", "bio": "", "avatar": "",
+        "is_public": 0, "accept_messages": 1,
+    }
     if row:
         data.update(dict(row))
     data["is_public"] = bool(data["is_public"])
+    data["accept_messages"] = bool(data["accept_messages"])
     data["username"] = user["username"]
     return data
 
@@ -290,19 +313,26 @@ def save_profile():
             return jsonify(error="Invalid setting"), 400
         is_public = data["is_public"]
 
+    accept_messages = current["accept_messages"]
+    if "accept_messages" in data:
+        if not isinstance(data["accept_messages"], bool):
+            return jsonify(error="Invalid setting"), 400
+        accept_messages = data["accept_messages"]
+
     db = get_db()
     db.execute(
         """
-        INSERT INTO profiles (user_id, display_name, tagline, bio, avatar, is_public)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO profiles (user_id, display_name, tagline, bio, avatar, is_public, accept_messages)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
             display_name = excluded.display_name,
             tagline = excluded.tagline,
             bio = excluded.bio,
             avatar = excluded.avatar,
-            is_public = excluded.is_public
+            is_public = excluded.is_public,
+            accept_messages = excluded.accept_messages
         """,
-        (g.user["id"], display_name, tagline, bio, avatar, int(is_public)),
+        (g.user["id"], display_name, tagline, bio, avatar, int(is_public), int(accept_messages)),
     )
     db.commit()
     return jsonify(profile_for(g.user))
@@ -628,6 +658,107 @@ def guestbook_delete(entry_id):
 
     db.execute("DELETE FROM guestbook WHERE id = ?", (entry_id,))
     db.commit()
+    return jsonify(ok=True)
+
+
+# ---------- Private messages ----------
+@app.route("/api/messages/<username>", methods=["POST"])
+@login_required
+def message_send(username):
+    space = public_space(username)
+    if space is None:
+        return jsonify(error="Not found"), 404
+    owner, profile = space
+
+    if owner["id"] == g.user["id"]:
+        return jsonify(error="You can't message yourself"), 400
+    if not profile["accept_messages"]:
+        return jsonify(error="This person isn't taking messages right now"), 403
+
+    data = request.get_json(silent=True) or {}
+    body = str(data.get("body", "")).strip()
+    if not body:
+        return jsonify(error="Write a message first"), 400
+    if len(body) > MAX_MESSAGE_LEN:
+        return jsonify(error=f"Keep it under {MAX_MESSAGE_LEN} characters"), 400
+
+    db = get_db()
+    inbox_size = db.execute(
+        "SELECT COUNT(*) FROM messages WHERE recipient_id = ?", (owner["id"],)
+    ).fetchone()[0]
+    if inbox_size >= MAX_INBOX:
+        return jsonify(error="This inbox is full right now"), 400
+
+    recent = db.execute(
+        "SELECT COUNT(*) FROM messages "
+        "WHERE sender_id = ? AND recipient_id = ? AND created_at > datetime('now', '-1 hour')",
+        (g.user["id"], owner["id"]),
+    ).fetchone()[0]
+    if recent >= MESSAGES_PER_HOUR:
+        return jsonify(error="That's a lot of messages. Try again a bit later."), 429
+
+    db.execute(
+        "INSERT INTO messages (recipient_id, sender_id, body) VALUES (?, ?, ?)",
+        (owner["id"], g.user["id"], body),
+    )
+    db.commit()
+    return jsonify(ok=True), 201
+
+
+@app.route("/api/inbox", methods=["GET"])
+@login_required
+def inbox_list():
+    rows = get_db().execute(
+        """
+        SELECT m.id, m.body, m.created_at, m.is_read,
+               u.username AS sender_username,
+               COALESCE(NULLIF(p.display_name, ''), u.username) AS sender,
+               COALESCE(p.is_public, 0) AS sender_public
+        FROM messages m
+        JOIN users u ON u.id = m.sender_id
+        LEFT JOIN profiles p ON p.user_id = m.sender_id
+        WHERE m.recipient_id = ?
+        ORDER BY m.id DESC
+        LIMIT 200
+        """,
+        (g.user["id"],),
+    ).fetchall()
+
+    return jsonify([
+        {
+            "id": row["id"],
+            "body": row["body"],
+            "created_at": row["created_at"],
+            "is_read": bool(row["is_read"]),
+            "sender": row["sender"],
+            "sender_username": row["sender_username"],
+            "sender_public": bool(row["sender_public"]),
+        }
+        for row in rows
+    ])
+
+
+@app.route("/api/inbox/read", methods=["PUT"])
+@login_required
+def inbox_mark_read():
+    db = get_db()
+    db.execute("UPDATE messages SET is_read = 1 WHERE recipient_id = ?", (g.user["id"],))
+    db.commit()
+    return jsonify(ok=True)
+
+
+@app.route("/api/inbox/<int:message_id>", methods=["DELETE"])
+@login_required
+def inbox_delete(message_id):
+    db = get_db()
+    # Only the person who received a message can delete it
+    cursor = db.execute(
+        "DELETE FROM messages WHERE id = ? AND recipient_id = ?",
+        (message_id, g.user["id"]),
+    )
+    db.commit()
+    if cursor.rowcount == 0:
+        return jsonify(error="Not found"), 404
     return jsonify(ok=True)
 
 
