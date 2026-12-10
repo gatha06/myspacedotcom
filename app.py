@@ -13,14 +13,17 @@ from werkzeug.security import generate_password_hash, check_password_hash
 app = Flask(__name__)
 DB_PATH = os.path.join(app.root_path, "myspace.db")
 UPLOAD_DIR = os.path.join(app.root_path, "uploads")
-ALLOWED_TYPES = {"note", "link", "spotify"}  # photos are created only by /api/photos
+ALLOWED_TYPES = {"note", "link", "spotify", "project"}  # photos are created only by /api/photos
 USERNAME_RE = re.compile(r"^[a-z0-9_]{3,20}$")
 AVATAR_PREFIX = "data:image/jpeg;base64,"
 MAX_AVATAR_BYTES = 150_000
 MAX_PHOTO_BYTES = 3_000_000
 MAX_PHOTOS_PER_USER = 200
+MAX_PINNED_PHOTOS = 6
 MAX_GUESTBOOK_LEN = 300
 GUESTBOOK_PER_HOUR = 5
+MAX_PROJECT_DESC = 400
+MAX_PROJECT_TAGS = 6
 
 
 # ---------- Secret key (signs the login cookie) ----------
@@ -84,7 +87,9 @@ def init_db():
             content TEXT NOT NULL DEFAULT '',
             url TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            user_id INTEGER
+            user_id INTEGER,
+            tags TEXT NOT NULL DEFAULT '',
+            pinned INTEGER NOT NULL DEFAULT 0
         )
         """
     )
@@ -116,6 +121,10 @@ def init_db():
     block_cols = [row[1] for row in conn.execute("PRAGMA table_info(blocks)")]
     if "user_id" not in block_cols:
         conn.execute("ALTER TABLE blocks ADD COLUMN user_id INTEGER")
+    if "tags" not in block_cols:
+        conn.execute("ALTER TABLE blocks ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+    if "pinned" not in block_cols:
+        conn.execute("ALTER TABLE blocks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
 
     profile_cols = [row[1] for row in conn.execute("PRAGMA table_info(profiles)")]
     if "is_public" not in profile_cols:
@@ -300,6 +309,18 @@ def save_profile():
 
 
 # ---------- Blocks API (only for logged-in users, and only their own) ----------
+def clean_tags(raw):
+    """Turn 'Python, Flask, SQLite' into a short, tidy list of tags."""
+    seen = set()
+    tags = []
+    for part in str(raw).split(","):
+        tag = part.strip()[:24]
+        if tag and tag.lower() not in seen:
+            seen.add(tag.lower())
+            tags.append(tag)
+    return tags[:MAX_PROJECT_TAGS]
+
+
 @app.route("/api/blocks", methods=["GET"])
 @login_required
 def list_blocks():
@@ -321,6 +342,7 @@ def add_block():
     title = str(data.get("title", "")).strip()[:100]
     content = str(data.get("content", "")).strip()[:5000]
     url = str(data.get("url", "")).strip()[:500]
+    tags = ""
 
     # Always check on the server too. Never trust the browser.
     if block_type == "note" and not content:
@@ -329,11 +351,18 @@ def add_block():
         return jsonify(error="A link must start with http:// or https://"), 400
     if block_type == "spotify" and not url.startswith("https://open.spotify.com/"):
         return jsonify(error="That doesn't look like a Spotify link"), 400
+    if block_type == "project":
+        if not title:
+            return jsonify(error="Give your project a title"), 400
+        if url and not url.startswith(("http://", "https://")):
+            return jsonify(error="The link must start with http:// or https://"), 400
+        content = content[:MAX_PROJECT_DESC]
+        tags = ",".join(clean_tags(data.get("tags", "")))
 
     db = get_db()
     cursor = db.execute(
-        "INSERT INTO blocks (type, title, content, url, user_id) VALUES (?, ?, ?, ?, ?)",
-        (block_type, title, content, url, g.user["id"]),
+        "INSERT INTO blocks (type, title, content, url, tags, user_id) VALUES (?, ?, ?, ?, ?, ?)",
+        (block_type, title, content, url, tags, g.user["id"]),
     )
     db.commit()
 
@@ -363,6 +392,34 @@ def delete_block(block_id):
         except OSError:
             pass
     return jsonify(ok=True)
+
+
+@app.route("/api/blocks/<int:block_id>/pin", methods=["PUT"])
+@login_required
+def pin_block(block_id):
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("pinned"), bool):
+        return jsonify(error="Invalid setting"), 400
+
+    db = get_db()
+    if data["pinned"]:
+        pinned_count = db.execute(
+            "SELECT COUNT(*) FROM blocks "
+            "WHERE user_id = ? AND type = 'photo' AND pinned = 1 AND id != ?",
+            (g.user["id"], block_id),
+        ).fetchone()[0]
+        if pinned_count >= MAX_PINNED_PHOTOS:
+            return jsonify(error=f"You can pin up to {MAX_PINNED_PHOTOS} photos"), 400
+
+    # Only your own photos can be pinned
+    cursor = db.execute(
+        "UPDATE blocks SET pinned = ? WHERE id = ? AND user_id = ? AND type = 'photo'",
+        (int(data["pinned"]), block_id, g.user["id"]),
+    )
+    db.commit()
+    if cursor.rowcount == 0:
+        return jsonify(error="Not found"), 404
+    return jsonify(ok=True, pinned=data["pinned"])
 
 
 # ---------- Photos ----------
@@ -456,9 +513,10 @@ def public_data(username):
         return jsonify(error="Not found"), 404
     user, profile = space
 
+    # Pinned photos come first, then newest first
     rows = get_db().execute(
-        "SELECT id, type, title, content, url, created_at FROM blocks "
-        "WHERE user_id = ? ORDER BY id DESC",
+        "SELECT id, type, title, content, url, tags, created_at FROM blocks "
+        "WHERE user_id = ? ORDER BY pinned DESC, id DESC",
         (user["id"],),
     ).fetchall()
 
