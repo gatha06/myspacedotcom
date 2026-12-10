@@ -31,6 +31,7 @@
         <h1>Welcome to <em>my space</em></h1>
         <p class="lede">notes I keep, photos I collect, and corners of the internet I love.</p>
         <a href="#about" class="btn">Start exploring <span aria-hidden="true">↓</span></a>
+        <p id="cover-stats" class="stats" hidden></p>
       </div>
 
       <nav class="toc" aria-label="Contents">
@@ -44,6 +45,11 @@
           <li><a href="#links"><span class="n">06</span><span class="t">Elsewhere</span><span class="go" aria-hidden="true">→</span></a></li>
         </ol>
       </nav>
+    </section>
+
+    <section id="cover-latest" class="latest" aria-label="Latest" hidden>
+      <p class="toc-label">Latest</p>
+      <ul id="latest-list" class="latest-list"></ul>
     </section>
 
     <div class="rule" aria-hidden="true"><span></span></div>
@@ -210,5 +216,6 @@
   <script src="/static/photos.js"></script>
   <script src="/static/share.js"></script>
   <script src="/static/projects.js"></script>
+  <script src="/static/cover.js"></script>
 </body>
 </html>
