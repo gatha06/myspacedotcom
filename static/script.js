@@ -75,6 +75,7 @@ const linksError = $("links-error");
 
 let notes = [];
 let links = [];
+let editingId = null; // the note being edited right now, if any
 
 async function loadBlocks() {
   try {
@@ -90,15 +91,91 @@ async function loadBlocks() {
 }
 
 // ----- Notes -----
+function buildNoteEditor(note) {
+  const form = el("form", "note-edit");
+
+  const title = el("input");
+  title.type = "text";
+  title.maxLength = 60;
+  title.value = note.title;
+  title.placeholder = "Title (optional)";
+  title.setAttribute("aria-label", "Note title");
+
+  const text = el("textarea");
+  text.rows = 5;
+  text.maxLength = 5000;
+  text.value = note.content;
+  text.required = true;
+  text.setAttribute("aria-label", "Note text");
+
+  const actions = el("div", "form-actions");
+  const save = el("button", "btn small", "Save");
+  save.type = "submit";
+  const cancel = el("button", "btn small ghost", "Cancel");
+  cancel.type = "button";
+  actions.append(save, cancel);
+
+  const error = el("p", "error");
+  error.setAttribute("role", "alert");
+
+  cancel.addEventListener("click", () => {
+    editingId = null;
+    renderNotes();
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    const content = text.value.trim();
+    if (!content) {
+      error.textContent = "A note needs some text.";
+      return;
+    }
+
+    save.disabled = true;
+    try {
+      const updated = await api(`/api/blocks/${note.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ title: title.value.trim(), content }),
+      });
+      Object.assign(note, updated); // keep the same note in the list, with the new text
+      editingId = null;
+      renderNotes();
+    } catch (err) {
+      error.textContent = err.message;
+      save.disabled = false;
+    }
+  });
+
+  form.append(title, text, actions, error);
+  setTimeout(() => text.focus(), 0);
+  return form;
+}
+
 function renderNotes() {
   notesList.innerHTML = "";
 
   notes.forEach((note) => {
     const li = el("li", "note");
 
+    if (note.id === editingId) {
+      li.appendChild(buildNoteEditor(note));
+      notesList.appendChild(li);
+      return;
+    }
+
     if (note.title) li.appendChild(el("h3", "", note.title));
     li.appendChild(el("p", "", note.content));
     li.appendChild(el("time", "", dbDate(note.created_at)));
+
+    const tools = el("div", "note-tools");
+
+    const edit = el("button", "rm", "Edit");
+    edit.type = "button";
+    edit.addEventListener("click", () => {
+      editingId = note.id;
+      renderNotes();
+    });
 
     const rm = el("button", "rm", "Remove");
     rm.type = "button";
@@ -110,7 +187,8 @@ function renderNotes() {
       }
     });
 
-    li.appendChild(rm);
+    tools.append(edit, rm);
+    li.appendChild(tools);
     notesList.appendChild(li);
   });
 }
