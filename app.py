@@ -410,6 +410,29 @@ def delete_block(block_id):
     return jsonify(ok=True)
 
 
+@app.route("/api/blocks/<int:block_id>", methods=["PUT"])
+@login_required
+def update_note(block_id):
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title", "")).strip()[:100]
+    content = str(data.get("content", "")).strip()[:5000]
+    if not content:
+        return jsonify(error="A note needs some text"), 400
+
+    db = get_db()
+    # Only your own notes can be edited
+    cursor = db.execute(
+        "UPDATE blocks SET title = ?, content = ? WHERE id = ? AND user_id = ? AND type = 'note'",
+        (title, content, block_id, g.user["id"]),
+    )
+    db.commit()
+    if cursor.rowcount == 0:
+        return jsonify(error="Not found"), 404
+
+    row = db.execute("SELECT * FROM blocks WHERE id = ?", (block_id,)).fetchone()
+    return jsonify(dict(row))
+
+
 @app.route("/api/blocks/<int:block_id>/pin", methods=["PUT"])
 @login_required
 def pin_block(block_id):
