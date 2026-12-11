@@ -5,7 +5,9 @@ function setMode(next) {
   mode = next;
   const isLogin = mode === "login";
   $("auth-title").textContent = isLogin ? "Log in" : "Create an account";
-  $("auth-sub").textContent = isLogin ? "welcome back." : "pick a username and a password (8 or more characters).";
+  $("auth-sub").textContent = isLogin
+    ? "welcome back."
+    : "pick a username and a password (8 or more characters). your page starts public, and you can make it private any time.";
   $("auth-submit").textContent = isLogin ? "Log in" : "Sign up";
   $("switch-text").textContent = isLogin ? "New here?" : "Already have an account?";
   $("switch-btn").textContent = isLogin ? "Create an account" : "Log in";
