@@ -104,8 +104,7 @@ def init_db():
             tagline TEXT NOT NULL DEFAULT '',
             bio TEXT NOT NULL DEFAULT '',
             avatar TEXT NOT NULL DEFAULT '',
-            is_public INTEGER NOT NULL DEFAULT 0,
-            accept_messages INTEGER NOT NULL DEFAULT 1
+            is_public INTEGER NOT NULL DEFAULT 1
         )
         """
     )
@@ -145,8 +144,6 @@ def init_db():
     profile_cols = [row[1] for row in conn.execute("PRAGMA table_info(profiles)")]
     if "is_public" not in profile_cols:
         conn.execute("ALTER TABLE profiles ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
-    if "accept_messages" not in profile_cols:
-        conn.execute("ALTER TABLE profiles ADD COLUMN accept_messages INTEGER NOT NULL DEFAULT 1")
 
     # Blocks made before accounts existed go to the first account
     conn.execute(
@@ -255,7 +252,7 @@ def me():
     return jsonify(user={"username": user["username"]})
 
 
-# ---------- Profile API (About me, public/private, messages on/off) ----------
+# ---------- Profile API (About me, and the public/private switch) ----------
 def valid_avatar(value):
     """Accept only a small JPEG sent as a data URL."""
     if not value.startswith(AVATAR_PREFIX):
@@ -269,18 +266,14 @@ def valid_avatar(value):
 
 def profile_for(user):
     row = get_db().execute(
-        "SELECT display_name, tagline, bio, avatar, is_public, accept_messages "
-        "FROM profiles WHERE user_id = ?",
+        "SELECT display_name, tagline, bio, avatar, is_public FROM profiles WHERE user_id = ?",
         (user["id"],),
     ).fetchone()
-    data = {
-        "display_name": "", "tagline": "", "bio": "", "avatar": "",
-        "is_public": 0, "accept_messages": 1,
-    }
+    # Pages are public unless the owner switches them to private
+    data = {"display_name": "", "tagline": "", "bio": "", "avatar": "", "is_public": 1}
     if row:
         data.update(dict(row))
     data["is_public"] = bool(data["is_public"])
-    data["accept_messages"] = bool(data["accept_messages"])
     data["username"] = user["username"]
     return data
 
@@ -313,26 +306,19 @@ def save_profile():
             return jsonify(error="Invalid setting"), 400
         is_public = data["is_public"]
 
-    accept_messages = current["accept_messages"]
-    if "accept_messages" in data:
-        if not isinstance(data["accept_messages"], bool):
-            return jsonify(error="Invalid setting"), 400
-        accept_messages = data["accept_messages"]
-
     db = get_db()
     db.execute(
         """
-        INSERT INTO profiles (user_id, display_name, tagline, bio, avatar, is_public, accept_messages)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO profiles (user_id, display_name, tagline, bio, avatar, is_public)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
             display_name = excluded.display_name,
             tagline = excluded.tagline,
             bio = excluded.bio,
             avatar = excluded.avatar,
-            is_public = excluded.is_public,
-            accept_messages = excluded.accept_messages
+            is_public = excluded.is_public
         """,
-        (g.user["id"], display_name, tagline, bio, avatar, int(is_public), int(accept_messages)),
+        (g.user["id"], display_name, tagline, bio, avatar, int(is_public)),
     )
     db.commit()
     return jsonify(profile_for(g.user))
@@ -668,12 +654,10 @@ def message_send(username):
     space = public_space(username)
     if space is None:
         return jsonify(error="Not found"), 404
-    owner, profile = space
+    owner = space[0]
 
     if owner["id"] == g.user["id"]:
         return jsonify(error="You can't message yourself"), 400
-    if not profile["accept_messages"]:
-        return jsonify(error="This person isn't taking messages right now"), 403
 
     data = request.get_json(silent=True) or {}
     body = str(data.get("body", "")).strip()
@@ -713,7 +697,7 @@ def inbox_list():
         SELECT m.id, m.body, m.created_at, m.is_read,
                u.username AS sender_username,
                COALESCE(NULLIF(p.display_name, ''), u.username) AS sender,
-               COALESCE(p.is_public, 0) AS sender_public
+               COALESCE(p.is_public, 1) AS sender_public
         FROM messages m
         JOIN users u ON u.id = m.sender_id
         LEFT JOIN profiles p ON p.user_id = m.sender_id
