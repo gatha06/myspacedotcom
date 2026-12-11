@@ -656,3 +656,19 @@ footer {
   border-radius: 999px;
 }
 .note .project-link { display: inline-block; margin-top: 12px; }
+/* ---------- Editing notes ---------- */
+.note-tools {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  display: flex;
+  gap: 14px;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.note:hover .note-tools, .note:focus-within .note-tools { opacity: 1; }
+@media (hover: none) { .note-tools { opacity: 1; } }
+.note-tools .rm { position: static; opacity: 1; }
+
+.note-edit { display: flex; flex-direction: column; gap: 10px; }
+.btn.small { padding: 10px 22px; font-size: 0.72rem; }
