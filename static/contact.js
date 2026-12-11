@@ -20,7 +20,7 @@
     return;
   }
 
-  if (!profile || !profile.accept_messages) return;   // messages are off
+  if (!profile) return;  // messages are off
   if (viewer && viewer.username === username) return;  // you can't message yourself
 
   const name = profile.display_name || profile.username;
