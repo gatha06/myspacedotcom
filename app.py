@@ -27,6 +27,25 @@ MAX_PROJECT_TAGS = 6
 MAX_MESSAGE_LEN = 1000
 MESSAGES_PER_HOUR = 5
 MAX_INBOX = 500
+LOGIN_MAX_FAILURES = 8
+LOGIN_WINDOW_MINUTES = 15
+
+# Set MYSPACE_ENV=production on the real server (not on your laptop)
+IS_PRODUCTION = os.environ.get("MYSPACE_ENV") == "production"
+
+# Tells the browser where the page may load things from
+CSP = (
+    "default-src 'self'; "
+    "img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src https://fonts.gstatic.com; "
+    "frame-src https://open.spotify.com; "
+    "script-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 # ---------- Secret key (signs the login cookie) ----------
@@ -48,8 +67,25 @@ app.config.update(
     SECRET_KEY=load_secret_key(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=IS_PRODUCTION,  # only sent over HTTPS on the real site
     MAX_CONTENT_LENGTH=4_000_000,  # refuse requests bigger than 4 MB
 )
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers["Content-Security-Policy"] = CSP
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if IS_PRODUCTION:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+@app.errorhandler(413)
+def too_large(error):
+    return jsonify(error="That upload is too big"), 413
 
 
 # ---------- Database helpers ----------
@@ -127,6 +163,15 @@ def init_db():
             sender_id INTEGER NOT NULL,
             body TEXT NOT NULL,
             is_read INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS login_failures (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """
@@ -222,16 +267,32 @@ def register():
 @app.route("/api/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True) or {}
-    username = str(data.get("username", "")).strip().lower()
+    username = str(data.get("username", "")).strip().lower()[:40]
     password = str(data.get("password", ""))
 
-    row = get_db().execute(
+    db = get_db()
+
+    # Too many wrong passwords for this username recently? Refuse before checking anything.
+    failures = db.execute(
+        "SELECT COUNT(*) FROM login_failures WHERE username = ? AND created_at > datetime('now', ?)",
+        (username, f"-{LOGIN_WINDOW_MINUTES} minutes"),
+    ).fetchone()[0]
+    if failures >= LOGIN_MAX_FAILURES:
+        return jsonify(error="Too many attempts. Please wait a few minutes and try again."), 429
+
+    row = db.execute(
         "SELECT id, password_hash FROM users WHERE username = ?", (username,)
     ).fetchone()
 
     # Same message for "no such user" and "wrong password" on purpose
     if len(password) > 128 or row is None or not check_password_hash(row["password_hash"], password):
+        db.execute("INSERT INTO login_failures (username) VALUES (?)", (username,))
+        db.execute("DELETE FROM login_failures WHERE created_at < datetime('now', '-1 day')")
+        db.commit()
         return jsonify(error="Wrong username or password"), 401
+
+    db.execute("DELETE FROM login_failures WHERE username = ?", (username,))
+    db.commit()
 
     session.clear()
     session["user_id"] = row["id"]
