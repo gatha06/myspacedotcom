@@ -4,3 +4,4 @@ __pycache__/
 myspace.db
 .env
 uploads/
+secret_key.txt
