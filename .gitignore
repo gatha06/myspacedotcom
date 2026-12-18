@@ -1,7 +1,6 @@
-venv/
-__pycache__/
-*.pyc
-myspace.db
-.env
-uploads/
 secret_key.txt
+myspace.db
+uploads/
+__pycache__/
+venv/
+.venv/
